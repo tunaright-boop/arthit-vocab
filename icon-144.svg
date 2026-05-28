@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 144">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#7C6FF7"/>
+      <stop offset="100%" style="stop-color:#A9A3FA"/>
+    </linearGradient>
+    <linearGradient id="acc" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#F97B6B"/>
+      <stop offset="100%" style="stop-color:#FFCFC9"/>
+    </linearGradient>
+  </defs>
+  <!-- Background rounded rect -->
+  <rect width="144" height="144" rx="31" fill="url(#bg)"/>
+  <!-- Book icon area -->
+  <rect x="11" y="11" width="122" height="122" rx="17" fill="white" opacity="0.15"/>
+  <!-- A letter -->
+  <text x="72" y="54" font-family="Arial,sans-serif" font-weight="900"
+        font-size="54" fill="white" text-anchor="middle" dominant-baseline="middle">A</text>
+  <!-- V letter accent color -->
+  <text x="72" y="103" font-family="Arial,sans-serif" font-weight="900"
+        font-size="43" fill="#FFD166" text-anchor="middle" dominant-baseline="middle">V</text>
+</svg>
