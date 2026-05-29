@@ -8,7 +8,6 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Arthit Vocab">
-<link rel="manifest" href="manifest.json">
 <title>Arthit Vocab</title>
 <link href="https://fonts.googleapis.com/css2?family=Nunito:ital,wght@0,400;0,600;0,700;0,800;1,400&family=Poppins:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
@@ -279,7 +278,6 @@
   .match-card.correct { border-color:var(--green); background:var(--green-l); color:#1A9960; pointer-events:none; }
   .match-card.wrong   { border-color:var(--accent); background:var(--accent-l); color:var(--accent); animation:shake 0.3s; }
   @keyframes shake { 0%,100%{transform:translateX(0)} 25%{transform:translateX(-6px)} 75%{transform:translateX(6px)} }
-  @keyframes slideUp { from{opacity:0;transform:translate(-50%,20px)} to{opacity:1;transform:translate(-50%,0)} }
 
   /* ── QUIZ ── */
   .quiz-progress { font-size:12px; color:var(--text-muted); text-align:center; margin-bottom:14px; font-weight:600; }
@@ -870,9 +868,64 @@ const VOCAB = [
 ];
 
 // ══════════════════════════════════════════════
-//  STATE
+//  STORAGE — IndexedDB primary, localStorage fallback
+//  Must be defined BEFORE state init
 // ══════════════════════════════════════════════
-let state = storageLoad() || {
+const STORE_KEY = 'av_state3';
+const DB_NAME   = 'ArthitVocabDB';
+const DB_STORE  = 'state';
+let   _db       = null;
+
+function openDB() {
+  return new Promise((resolve) => {
+    if (_db) { resolve(_db); return; }
+    try {
+      const req = indexedDB.open(DB_NAME, 1);
+      req.onupgradeneeded = e => { e.target.result.createObjectStore(DB_STORE); };
+      req.onsuccess = e => { _db = e.target.result; resolve(_db); };
+      req.onerror   = () => resolve(null);
+    } catch(_) { resolve(null); }
+  });
+}
+
+async function storageSave(obj) {
+  const json = JSON.stringify(obj);
+  try { localStorage.setItem(STORE_KEY, json); } catch(_) {}
+  try {
+    const db = await openDB();
+    if (db) {
+      const tx = db.transaction(DB_STORE, 'readwrite');
+      tx.objectStore(DB_STORE).put(json, STORE_KEY);
+    }
+  } catch(_) {}
+}
+
+async function storageLoad() {
+  try {
+    const raw = localStorage.getItem(STORE_KEY);
+    if (raw) return JSON.parse(raw);
+  } catch(_) {}
+  try {
+    const db = await openDB();
+    if (db) {
+      return new Promise(resolve => {
+        const tx  = db.transaction(DB_STORE, 'readonly');
+        const req = tx.objectStore(DB_STORE).get(STORE_KEY);
+        req.onsuccess = () => {
+          try { resolve(req.result ? JSON.parse(req.result) : null); }
+          catch(_) { resolve(null); }
+        };
+        req.onerror = () => resolve(null);
+      });
+    }
+  } catch(_) {}
+  return null;
+}
+
+// ══════════════════════════════════════════════
+//  STATE — loaded async from IndexedDB/localStorage
+// ══════════════════════════════════════════════
+let state = {
   learned:[], streak:0, lastDate:null,
   totalSessions:0, todaySessions:0, todayDate:null, activeDays:[]
 };
@@ -881,6 +934,28 @@ let state = storageLoad() || {
 let pausedFlash = null, pausedMatch = null, pausedQuiz = null;
 
 function saveState() { storageSave(state); }
+
+// Auto-save every 30 seconds
+setInterval(() => saveState(), 30000);
+
+// Save when app goes to background or closes (critical for PWA)
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') saveState();
+});
+window.addEventListener('pagehide',  () => saveState());
+window.addEventListener('beforeunload', () => saveState());
+
+// Load state async then init UI
+async function initApp() {
+  const saved = await storageLoad();
+  if (saved) {
+    // Merge saved fields so new fields default properly
+    state = Object.assign(state, saved);
+  }
+  updateStats();
+  // Open IndexedDB in background so it's ready
+  openDB();
+}
 
 function updateStats() {
   const today = new Date().toDateString();
@@ -1300,28 +1375,6 @@ function endQuiz() {
   document.getElementById('qrPct').textContent=pct+'%';
 }
 
-// ══════════════════════════════════════════════
-//  STORAGE — robust for Android WebView/Chrome
-// ══════════════════════════════════════════════
-const STORE_KEY = 'av_state3';
-
-function storageSave(obj) {
-  try {
-    localStorage.setItem(STORE_KEY, JSON.stringify(obj));
-    // Mirror to sessionStorage as fallback
-    sessionStorage.setItem(STORE_KEY, JSON.stringify(obj));
-  } catch(e) {
-    try { sessionStorage.setItem(STORE_KEY, JSON.stringify(obj)); } catch(_){}
-  }
-}
-
-function storageLoad() {
-  try {
-    const raw = localStorage.getItem(STORE_KEY) || sessionStorage.getItem(STORE_KEY);
-    return raw ? JSON.parse(raw) : null;
-  } catch(e) { return null; }
-}
-
 function shuffle(a){return a.slice().sort(()=>Math.random()-0.5);}
 
 // ══════════════════════════════════════════════
@@ -1559,66 +1612,8 @@ function endScramble() {
   document.getElementById('srPct').textContent = pct + '%';
 }
 
-// INIT
-updateStats();
-
-// ── PWA: Register Service Worker ───────────────
-if ('serviceWorker' in navigator) {
-  window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js')
-      .then(reg => console.log('✅ SW registered:', reg.scope))
-      .catch(err => console.warn('SW registration failed:', err));
-  });
-}
-
-// ── PWA: Install prompt (Android Chrome) ──────
-let deferredPrompt = null;
-window.addEventListener('beforeinstallprompt', e => {
-  e.preventDefault();
-  deferredPrompt = e;
-  // Show install banner after 3 seconds if not yet installed
-  setTimeout(() => {
-    if (deferredPrompt) showInstallBanner();
-  }, 3000);
-});
-
-function showInstallBanner() {
-  const banner = document.createElement('div');
-  banner.id = 'installBanner';
-  banner.style.cssText = `
-    position:fixed; bottom:90px; left:50%; transform:translateX(-50%);
-    background:#7C6FF7; color:white; border-radius:16px;
-    padding:14px 20px; font-family:'Poppins',sans-serif; font-size:13px; font-weight:600;
-    display:flex; align-items:center; gap:12px; z-index:200;
-    box-shadow:0 8px 32px rgba(124,111,247,0.45); max-width:320px; width:90%;
-    animation: slideUp 0.4s ease;
-  `;
-  banner.innerHTML = `
-    <span style="font-size:24px">📲</span>
-    <div style="flex:1">
-      <div>ติดตั้งแอพ Arthit Vocab</div>
-      <div style="font-size:11px;opacity:0.8;margin-top:2px">ใช้ได้แบบออฟไลน์ ไม่ต้องเปิดเบราว์เซอร์</div>
-    </div>
-    <button onclick="installApp()" style="background:white;color:#7C6FF7;border:none;border-radius:10px;padding:8px 14px;font-weight:700;cursor:pointer;font-size:12px">ติดตั้ง</button>
-    <button onclick="document.getElementById('installBanner').remove()" style="background:none;border:none;color:white;font-size:18px;cursor:pointer;padding:0 4px">×</button>
-  `;
-  document.body.appendChild(banner);
-}
-
-async function installApp() {
-  if (!deferredPrompt) return;
-  deferredPrompt.prompt();
-  const { outcome } = await deferredPrompt.userChoice;
-  deferredPrompt = null;
-  const banner = document.getElementById('installBanner');
-  if (banner) banner.remove();
-  if (outcome === 'accepted') showToast('🎉 ติดตั้งแอพสำเร็จ!');
-}
-
-window.addEventListener('appinstalled', () => {
-  deferredPrompt = null;
-  showToast('✅ เพิ่มลงหน้าจอหลักแล้ว!');
-});
+// INIT — โหลดข้อมูลที่บันทึกไว้แล้วแสดงผล
+initApp();
 </script>
 </body>
 </html>
